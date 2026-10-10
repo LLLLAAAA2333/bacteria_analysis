@@ -42,19 +42,10 @@ def report_path(name, root=None):
 
 def prepared_response_path(root=None):
     """Require the explicit output of notebook 00; never fall back to old results."""
-    import hashlib
-    import json
-
+    from .provenance import require_bundle
     root = find_repo_root(root)
-    result = root / 'poster/data/prepared/responses'
-    manifest_path = result / 'manifest.json'
-    if not manifest_path.is_file():
-        raise FileNotFoundError('Run poster/notebooks/00_preparation.ipynb first to prepare response inputs.')
-    manifest = json.loads(manifest_path.read_text())
-    for relative, digest in manifest['output_sha256'].items():
-        path = result / relative
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-            raise ValueError(f'Prepared response input is missing or changed: {relative}. Rerun notebook 00.')
+    result = root / 'poster/data/prepared/responses_unbinned'
+    require_bundle(result, root)
     return result
 
 

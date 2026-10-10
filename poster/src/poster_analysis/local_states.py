@@ -2,8 +2,7 @@
 
 Functions accept DataFrames with strain indices, annotation columns or the saved
 13 unit-neural columns. Full-data selection is descriptive. ``fit_one_fold``
-demonstrates train-only fitting; this module does not launch a cross-validation
-sweep. The old Bacteroides contrast and new Bifidobacterium population objective
+demonstrates train-only fitting; run_local_validation recomputes the fixed internal validation tasks. The old Bacteroides contrast and new Bifidobacterium population objective
 remain distinct. File reads are explicit and no historical scripts are imported.
 """
 from pathlib import Path
@@ -25,34 +24,26 @@ DISPLAY_TABLES = ["strain_scores", "neural_slopes", "selected_members",
                   "group_neural_means", "selected_chemical_z"]
 
 
-def load_local_inputs(chemistry_dir, local_report_dir, fixed_contrast_dir):
+def load_local_inputs(chemistry_dir, response_dir):
     """Read indexed source tables only; directory arguments make provenance explicit."""
     chem = Path(chemistry_dir) / "tables"
-    local, fixed = Path(local_report_dir), Path(fixed_contrast_dir)
+    from .atlas import load_atlas_data
+    response_dir = Path(response_dir)
     paths = {
         "log2": chem / "fresh_chemical_log2.csv",
         "metadata": chem / "fresh_feature_metadata.csv",
-        "unit": chem / "neural_unit_coefficients.csv",
+        "coefficients": response_dir / "tables/strain_coefficients.csv",
+        "representation_manifest": response_dir / "manifest.json",
         "context": chem / "sample_context.csv",
-        "population_performance": local / "tables/heldout_performance.csv",
-        "contrast_performance": fixed / "model/tables/pooled_performance.csv",
-        "contrast_predictions": fixed / "model/tables/heldout_predictions.csv",
-        "bact_members": fixed / "model/tables/selected_full_state_members.csv",
-        "bif_members": local / "tables/selected_members.csv",
-        "population_fold_selection": local / "tables/fold_selections.csv",
-        "population_predictions": local / "tables/heldout_predictions.csv",
     }
     inputs = {"log2": pd.read_csv(paths["log2"], index_col="strain"),
               "metadata": pd.read_csv(paths["metadata"], index_col="metabolite"),
-              "unit": pd.read_csv(paths["unit"], index_col="strain"),
               "context": pd.read_csv(paths["context"], index_col="strain", dtype={"dates": str})}
-    for key in set(paths) - set(inputs):
-        inputs[key] = pd.read_csv(paths[key])
-    inputs["reference_display"] = {}
-    for name in DISPLAY_TABLES:
-        key = f"reference_{name}"
-        paths[key] = local / f"figure_data/{name}.csv"
-        inputs["reference_display"][name] = pd.read_csv(paths[key])
+    coefficients = load_atlas_data(response_dir)['coefficients']
+    norm = np.linalg.norm(coefficients, axis=1)
+    if not np.isfinite(coefficients.to_numpy()).all() or np.any(norm <= 1e-12):
+        raise ValueError('Local models require finite nonzero neural vectors; no imputation')
+    inputs['unit'] = coefficients.div(norm, axis=0)
     inputs["source_paths"] = paths
     for frame in [inputs["log2"], inputs["unit"], inputs["context"]]:
         if not frame.index.is_unique:
@@ -271,8 +262,6 @@ def plot_main(tables):
         fig.text(cx, .917, genus, ha="center", fontsize=16, fontstyle="italic")
         fig.text(cx, .885, f"{len(s)} strains · {s.species.nunique()} recorded species", ha="center", fontsize=11, color="#4C5357")
         fig.text(cx, .855, f"{len(members)} co-varying chemical annotations", ha="center", fontsize=11, color="#4C5357")
-        examples = "Includes p-Cresol, N-acetylleucine and ADP" if k == 0 else "Includes succinic acid, choline and vitamin B1"
-        fig.text(cx, .826, examples, ha="center", fontsize=9.5, color="#60686C")
         ax = fig.add_axes(positions[k])
         for group in GROUPS:
             part = s[s.rank_group == group]
@@ -415,6 +404,115 @@ def plot_cached_performance(performance, genus="Bifidobacterium"):
     ax.set_yticks(range(len(order)), order)
     ax.invert_yaxis()
     ax.axvline(0, color="#53595D", lw=.7)
-    ax.set(xlabel="Pooled SSE improvement over training mean (%)", title=f"{genus}: cached internal checks")
+    ax.set(xlabel="Pooled SSE improvement over training mean (%)", title=f"{genus}: internal leaveout checks")
     ax.legend(frameon=False, loc="lower right")
     return fig
+
+
+def run_local_validation(log_frame, metadata, unit, context, destination, progress=None):
+    """Three fixed objectives, with chemical scales/grouping/selection refit per fold.
+
+    Neural coordinates and global chemical QC remain fixed: internal validation,
+    not a nested refit from raw neural measurements. Test targets are read only
+    after selection and prediction. Species labels retain their recorded meaning.
+    """
+    destination = Path(destination)
+    destination.mkdir(parents=True, exist_ok=True)
+    predictions, contrast_predictions, selections, parameters, performances = [], [], [], [], []
+    full, displays = {}, []
+    tasks = [('Bacteroides', 'adf_minus_ash'), ('Bifidobacterium', 'all13'), ('Bacteroides', 'all13')]
+    for genus, objective in tasks:
+        ids = sorted(context.index[context.genus.eq(genus)])
+        x, y = log_frame.loc[ids], unit.loc[ids]
+        fitted = select_state(x, metadata, y, objective=objective)
+        full[(genus, objective)] = fitted
+        state = fitted['state_id']
+        full_members = set(fitted['axes']['module_members'].get(state, []))
+        fitted['candidates'].to_csv(destination / f'candidates_{genus}_{objective}.csv', index=False)
+        fitted['model'].to_csv(destination / f'full_regression_{genus}_{objective}.csv')
+        fitted['selection_model'].to_csv(destination / f'full_selection_regression_{genus}_{objective}.csv')
+        fitted['axes']['train_scores'].to_csv(destination / f'full_candidate_scores_{genus}_{objective}.csv')
+        member_names = sorted(full_members)
+        member_table = metadata.loc[member_names].copy()
+        member_table['weight'] = fitted['axes']['score_weights'].get(state, pd.Series(dtype=float))
+        member_table['training_mean'] = fitted['axes']['means'].loc[member_names]
+        member_table['training_sd'] = fitted['axes']['scales'].loc[member_names]
+        member_table.to_csv(destination / f'full_members_{genus}_{objective}.csv')
+        if (genus, objective) != ('Bacteroides', 'all13'):
+            displays.append(state_display(x, metadata, y, context, fitted, genus))
+        for scheme in ['leave_one_strain_out', 'leave_one_recorded_species_out']:
+            labels = pd.Series(ids, index=ids) if scheme == 'leave_one_strain_out' else context.loc[ids, 'species']
+            if labels.isna().any():
+                raise ValueError('Recorded species is missing; cannot silently group unknown labels')
+            task_rows = []
+            for fold_id in sorted(labels.unique()):
+                test = labels.index[labels.eq(fold_id)].tolist()
+                train = labels.index[~labels.eq(fold_id)].tolist()
+                fold = fit_one_fold(x, metadata, y, train, test, objective=objective)
+                chosen = fold['fitted']
+                members = set(chosen['axes']['module_members'].get(chosen['state_id'], []))
+                union = full_members | members
+                selections.append(dict(genus=genus, objective=objective, scheme=scheme, fold_id=fold_id,
+                    state_id=chosen['state_id'], n_train=len(train), n_test=len(test),
+                    train_ids_json=json.dumps(train), test_ids_json=json.dumps(test),
+                    members_json=json.dumps(sorted(members)), mean_fallback=chosen['mean_fallback'],
+                    full_members_exact_match=members == full_members,
+                    full_member_jaccard=len(members & full_members) / len(union) if union else 1.))
+                # Store training scales for every chemical feature, plus selected weights.
+                weights = chosen['axes']['score_weights'].get(chosen['state_id'], pd.Series(dtype=float))
+                for feature in x.columns:
+                    parameters.append(dict(genus=genus, objective=objective, scheme=scheme, fold_id=fold_id,
+                        parameter='chemical', coordinate=feature, mean=chosen['axes']['means'][feature],
+                        sd=chosen['axes']['scales'][feature], weight=weights.get(feature, np.nan)))
+                for neuron, row in chosen['model'].iterrows():
+                    parameters.append(dict(genus=genus, objective=objective, scheme=scheme, fold_id=fold_id,
+                        parameter='neural', coordinate=neuron, intercept=row.intercept, slope=row.slope))
+                if objective == 'all13':
+                    for strain in test:
+                        for neuron in NEURONS:
+                            row = dict(genus=genus, scheme=scheme, fold_id=fold_id, strain=strain, neuron=neuron,
+                                observed=fold['observed'].loc[strain, neuron],
+                                model_prediction=fold['predictions'].loc[strain, neuron],
+                                training_mean_prediction=fold['baseline'].loc[strain, neuron])
+                            predictions.append(row)
+                            task_rows.append(row)
+                else:
+                    for strain in test:
+                        values = {key: frame.loc[strain, 'ADF'] - frame.loc[strain, 'ASH']
+                                  for key, frame in [('observed', fold['observed']),
+                                                     ('model_prediction', fold['predictions']),
+                                                     ('training_mean_prediction', fold['baseline'])]}
+                        row = dict(genus=genus, scheme=scheme, fold_id=fold_id, strain=strain,
+                                   neuron='ADF_minus_ASH', **values)
+                        task_rows.append(row)
+                        contrast_predictions.append(dict(genus=genus, scheme=scheme, fold_id=fold_id, strain=strain,
+                            ADF_minus_ASH=values['observed'], pred_ADF_minus_ASH=values['model_prediction'],
+                            baseline_ADF_minus_ASH=values['training_mean_prediction']))
+            frame = pd.DataFrame(task_rows)
+            summaries = [('all13', frame)] + list(frame.groupby('neuron')) if objective == 'all13' else [('ADF_minus_ASH', frame)]
+            for target, block in summaries:
+                model_sse = float(((block.observed - block.model_prediction) ** 2).sum())
+                mean_sse = float(((block.observed - block.training_mean_prediction) ** 2).sum())
+                performances.append(dict(genus=genus, objective=objective, scheme=scheme, neuron=target,
+                    target=target, sse_model=model_sse, sse_training_mean=mean_sse,
+                    sse_training_mean_baseline=mean_sse,
+                    error_improvement=1 - model_sse / mean_sse if mean_sse > 0 else np.nan))
+            if progress:
+                progress(f'{genus} {objective}: {scheme}, {len(labels.unique())} folds')
+    display = combine_display_tables(displays)
+    for name, frame in display.items():
+        frame.to_csv(destination / f'{name}.csv', index=False)
+    performance = pd.DataFrame(performances)
+    folds = pd.DataFrame(selections)
+    result = dict(population_predictions=pd.DataFrame(predictions),
+                  contrast_predictions=pd.DataFrame(contrast_predictions),
+                  population_performance=performance.loc[performance.objective.eq('all13')],
+                  contrast_performance=performance.loc[performance.objective.eq('adf_minus_ash')],
+                  population_fold_selection=folds.loc[folds.objective.eq('all13')],
+                  contrast_fold_selection=folds.loc[folds.objective.eq('adf_minus_ash')],
+                  fold_parameters=pd.DataFrame(parameters))
+    for name, frame in result.items():
+        frame.to_csv(destination / f'{name}.csv', index=False)
+    result['reference_display'] = display
+    result['full_fits'] = full
+    return result

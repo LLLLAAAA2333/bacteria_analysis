@@ -2,6 +2,8 @@
 
 当前目录规则见 [仓库结构](../repository_layout.md)，当前分析入口见 [Poster 工作区](../../poster/README.md)。[2026-10-03 工作区交接](HANDOFF_poster_workspace_20261003.md) 保留当时状态。
 
+当前待执行任务：[2026-10-10 Poster 未分箱模板迁移](HANDOFF_poster_unbinned_templates_20261010.md)。完整 40 点拟合，主热图仅显示前 25 s；包含实施顺序、缓存依赖、科学约定和验收标准，供 GPT-6.1 sol 接手。
+
 历史记录按分析推进顺序保留原文；它们描述各自当时的状态，不会自动成为当前图的定义。
 
 1. [早期 poster](HANDOFF_poster_20261001.md)

@@ -42,7 +42,8 @@ def _ratio(numerator, denominator):
     return result
 
 
-def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2):
+def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2,
+                       bin_seconds=5):
     """Fit cell templates only to conditions passing the raw-curve gate.
 
     For n complete animal curves: P=mean_t(mu**2), V=mean_t(sample variance),
@@ -56,6 +57,11 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
     raw_coefficients project all available condition means onto the template
     fitted at this threshold, before gating. residual_rms describes the final
     gated reconstruction; raw_residual_rms describes the ungated projection.
+
+    ``bin_seconds=5`` preserves the poster's eight-bin representation. Set it
+    to 1 to fit the 40 original samples directly, with the same raw-curve SNR
+    gate and weights. ``mean_bins``, templates and reconstructions then have
+    40 time points. This changes neither the window nor the response units.
     """
     x = np.asarray(raw, dtype=float)
     if x.ndim != 4:
@@ -66,6 +72,8 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
         raise ValueError("Require one strain ID per condition and min_animals >= 2")
     if threshold is not None and (not np.isfinite(threshold) or threshold < 0):
         raise ValueError("SNR threshold must be finite and nonnegative, or None")
+    if bin_seconds not in (1, 5):
+        raise ValueError("bin_seconds must be 1 (unbinned) or 5 (poster bins)")
     if baseline_sd is None:
         baseline = np.full(x.shape[:-1], np.nan)
     else:
@@ -95,7 +103,7 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
         if len(values):
             baseline_reference[k, c] = np.median(values)
     baseline_snr = _ratio(np.sqrt(signal_power), baseline_reference)
-    mean_bins = bin_curves(means)
+    mean_bins = means.copy() if bin_seconds == 1 else bin_curves(means)
 
     eligible = counts >= min_animals
     passed = eligible.copy() if threshold is None else eligible & (snr >= threshold)
@@ -104,7 +112,7 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
     status[eligible & ~passed] = "below_snr"
     status[passed] = "retained"
     k_count, c_count = counts.shape
-    templates = np.full((c_count, 8), np.nan)
+    templates = np.full((c_count, mean_bins.shape[-1]), np.nan)
     raw_coefficients = np.full(counts.shape, np.nan)
     coefficients = np.full(counts.shape, np.nan)
     reconstruction = np.full_like(mean_bins, np.nan)
@@ -151,7 +159,7 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
         reconstruction[failed, c] = 0.
 
     residual_rms = np.sqrt(np.mean((mean_bins - reconstruction) ** 2, axis=-1))
-    return dict(means=means, mean_bins=mean_bins, counts=counts, eligible=eligible, snr=snr,
+    return dict(means=means, mean_bins=mean_bins, mean_response=mean_bins, counts=counts, eligible=eligible, snr=snr,
                 coherent_power=coherent_power, scatter_power=scatter_power,
                 signal_power=signal_power, baseline_snr=baseline_snr,
                 baseline_reference=baseline_reference, status=status,
@@ -160,7 +168,7 @@ def fit_representation(raw, baseline_sd, strain_ids, threshold=.5, min_animals=2
                 raw_coefficients=raw_coefficients, coefficients=coefficients,
                 reconstruction=reconstruction, residual_rms=residual_rms,
                 raw_residual_rms=raw_residual_rms, threshold=threshold,
-                min_animals=int(min_animals))
+                min_animals=int(min_animals), bin_seconds=int(bin_seconds))
 
 
 def aggregate_strains(values, conditions):
@@ -198,11 +206,15 @@ def _condition_table(result, conditions, cells):
 
 
 def _template_table(result, cells):
-    return pd.DataFrame([dict(cell=cell, bin_index=t, time_s=5*t + 2.5,
-                              template=result["templates"][c, t],
-                              identified=bool(result["template_identified"][c]),
-                              n_conditions=int(result["template_n_conditions"][c]))
-                         for c, cell in enumerate(cells) for t in range(8)])
+    interval = result['bin_seconds']
+    times = np.arange(40) if interval == 1 else np.arange(2.5, 40, 5)
+    if result['templates'].shape != (len(cells), len(times)):
+        raise ValueError('Template dimensions differ from sampling interval')
+    return pd.DataFrame([dict(cell=cell, sample_index=t, time_s=float(time),
+                              template=result['templates'][c, t],
+                              identified=bool(result['template_identified'][c]),
+                              n_conditions=int(result['template_n_conditions'][c]))
+                         for c, cell in enumerate(cells) for t, time in enumerate(times)])
 
 
 def _sha256(path):
@@ -381,7 +393,7 @@ def tables_for_fits(fits, conditions, cells, primary_label='0.5'):
 def raw_profile_distances(profiles, strains, min_shared=4):
     """Return 1−cosine on complete shared cells and the cell support count.
 
-    The unfiltered profile is strain × cell × eight 5-s bins. A pair is defined
+    The unfiltered profile is strain × cell × full fit-window samples. A pair is defined
     only with at least ``min_shared`` fully observed cells and norm product above
     1e−12. Missing cells are excluded for that pair, never imputed. This is the
     original descriptive row-order distance, not the chemical comparison RDM.
@@ -408,17 +420,17 @@ def raw_profile_distances(profiles, strains, min_shared=4):
 
 
 def build_display_tables(primary, conditions, cells):
-    """Reconstruct the original raw-profile row order and five-bin display.
+    """Reconstruct the full-curve row order and first-25-s display.
 
-    Ordering uses the ungated mean bins where at least ``min_animals`` are
+    Ordering uses the ungated full mean curves where at least ``min_animals`` are
     recorded, averaged equally across available acquisition blocks per strain.
     Finite distances use average linkage; missing distances retain sorted strain
     order rather than imputing. Display values use the primary gated fitted
     reconstruction, aggregated by the same finite-value rule and truncated only
-    after fitting all eight bins. Gate-state codes preserve unavailable values.
+    after fitting the full 40 s. Gate-state codes preserve unavailable values.
     """
     cells = list(cells)
-    raw_bins = np.where(primary['eligible'][..., None], primary['mean_bins'], np.nan)
+    raw_bins = np.where(primary['eligible'][..., None], primary['mean_response'], np.nan)
     raw_profile, strains = aggregate_strains(raw_bins, conditions)
     rdm, shared = raw_profile_distances(raw_profile, strains)
     raw = rdm.to_numpy()
@@ -426,15 +438,16 @@ def build_display_tables(primary, conditions, cells):
         distance = np.clip((raw + raw.T) / 2, 0, 2)
         np.fill_diagonal(distance, 0)
         order = leaves_list(linkage(squareform(distance), method='average'))
-        order_rule = 'Average linkage of unfiltered 0–40 s eight-bin cosine distances; display only'
+        order_rule = f"Average linkage of unfiltered 0–40 s {primary['bin_seconds']}-s samples; display only"
     else:
         order = np.arange(len(strains))
         order_rule = 'Sample ID order; missing unfiltered distances are not imputed'
     ids = [strains[i] for i in order]
     reconstruction, _ = aggregate_strains(primary['reconstruction'], conditions)
-    values = reconstruction[order, :, :5].reshape(len(ids), -1)
+    n_display = 25 // primary['bin_seconds']
+    values = reconstruction[order, :, :n_display].reshape(len(ids), -1)
     display = pd.DataFrame(values, index=pd.Index(ids, name='strain'),
-                           columns=[f'{cell}_{5*b}-{5*(b+1)}s' for cell in cells for b in range(5)])
+                           columns=[f'{cell}_{t}s' for cell in cells for t in range(n_display)])
     condition_strains = np.asarray([pair[0] for pair in conditions])
     state_rows = []
     for strain in ids:
@@ -458,5 +471,5 @@ def build_display_tables(primary, conditions, cells):
             ))
     return dict(rdm_raw=rdm, rdm_raw_shared_cells=shared,
                 figure_row_order=pd.DataFrame({'position': range(len(ids)), 'strain': ids}),
-                display_profile_5bin=display,
+                display_profile=display,
                 filter_state_by_strain_cell=pd.DataFrame(state_rows), row_order_rule=order_rule)

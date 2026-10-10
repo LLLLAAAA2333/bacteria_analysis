@@ -1,4 +1,4 @@
-"""Execute in fresh kernels and save local output copies; preparation is opt-in."""
+"""Execute preparation and all four figures in fresh kernels; save local output copies."""
 from datetime import datetime, timezone
 from pathlib import Path
 import argparse
@@ -24,7 +24,7 @@ NOTEBOOKS = {
 def execute(selected=None):
     """Save successful runs under reports/ without writing outputs into source notebooks."""
     records = []
-    for number in selected or ("01", "02", "03", "04"):
+    for number in selected or ("00", "01", "02", "03", "04"):
         path = ROOT / "poster/notebooks" / NOTEBOOKS[number]
         print(f"Running {path.name}", flush=True)
         notebook = nbformat.read(path, as_version=4)
@@ -33,7 +33,7 @@ def execute(selected=None):
         # Use the Python that launched this script, not a host-specific kernel argv.
         manager.kernel_spec.argv = [sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"]
         started = time.monotonic()
-        client = NotebookClient(notebook, km=manager, timeout=240,
+        client = NotebookClient(notebook, km=manager, timeout=1800,
                                 resources={"metadata": {"path": str(path.parent)}})
         client.execute(cleanup_kc=True)
         nbformat.validate(notebook)
@@ -72,7 +72,7 @@ def execute(selected=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("numbers", nargs="*", help="Notebook numbers: 00 01 02 03 04; defaults to 01–04")
+    parser.add_argument("numbers", nargs="*", help="Notebook numbers: 00 01 02 03 04; defaults to 00–04")
     args = parser.parse_args()
     if any(number not in NOTEBOOKS for number in args.numbers):
         parser.error("Choose notebook numbers from 00, 01, 02, 03, 04")

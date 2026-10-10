@@ -172,3 +172,77 @@ def plot_within_between(summary):
     axes[0].set_yticks(yy, [f'{r.genus} (n={r.n_strains})' for r in summary.itertuples()])
     axes[0].invert_yaxis()
     return fig
+
+
+# Reviewed genus-balanced summary algorithm; current distances supplied by notebook.
+def comparison_pairs(pairs, genus, allowed_external=None):
+    within = pairs.loc[(pairs.genus_a == genus) & (pairs.genus_b == genus)].copy()
+    between = pairs.loc[(pairs.genus_a == genus) ^ (pairs.genus_b == genus)].copy()
+    between["external_genus"] = np.where(between.genus_a == genus, between.genus_b, between.genus_a)
+    if allowed_external is not None:
+        between = between.loc[between.external_genus.isin(allowed_external)].copy()
+    external_counts = between.external_genus.value_counts()
+    between["weight"] = 1 / (len(external_counts) * between.external_genus.map(external_counts))
+    within["weight"] = 1 / len(within)
+    return within, between
+
+
+def weighted_quantiles(values, weights, probabilities=(.1, .25, .5, .75, .9)):
+    """Empirical quantiles; median is midpoint if exactly half the mass is below.
+
+    The median convention reproduces np.median for equal weights, including
+    even sample sizes. Other quantiles use the inverse empirical CDF.
+    """
+    order = np.argsort(values, kind="stable")
+    values, weights = np.asarray(values)[order], np.asarray(weights)[order]
+    cumulative = np.cumsum(weights / weights.sum())
+    indices = np.searchsorted(cumulative + 1e-12, probabilities, side="left")
+    indices = np.minimum(indices, len(values) - 1)
+    result = values[indices].copy()
+    for position, probability in enumerate(probabilities):
+        index = indices[position]
+        if (probability == .5 and index < len(values) - 1
+                and abs(cumulative[index] - .5) < 1e-12):
+            result[position] = (values[index] + values[index + 1]) / 2
+    return result
+
+
+def distribution_row(group, modality):
+    values, weights = group[modality + "_distance"].to_numpy(), group.weight.to_numpy()
+    q = weighted_quantiles(values, weights)
+    return {"n_pairs": len(group), "q10": q[0], "q25": q[1], "q50": q[2],
+            "q75": q[3], "q90": q[4], "minimum": values.min(), "maximum": values.max(),
+            "mean": np.average(values, weights=weights)}
+
+
+def probability_within_smaller(within, between, modality):
+    a = within[modality + "_distance"].to_numpy()[:, None]
+    b = between[modality + "_distance"].to_numpy()[None, :]
+    comparisons = (a < b).astype(float) + .5 * (a == b)
+    return float(np.average(comparisons.mean(axis=0), weights=between.weight))
+
+
+def summarize(pairs, coverage, allowed_external=None, modalities=("chemical", "neural")):
+    rows, summaries, memberships = [], [], []
+    for record in coverage.loc[coverage.n_strains >= 2].itertuples(index=False):
+        genus, n = record.genus, record.n_strains
+        within, between = comparison_pairs(pairs, genus, allowed_external)
+        summary = {"genus": genus, "n_strains": int(n), "n_within_pairs": len(within),
+                   "n_between_pairs": len(between), "n_external_genera": between.external_genus.nunique()}
+        for modality in modalities:
+            estimates = {}
+            for relation, frame in (("within", within), ("between", between)):
+                d = distribution_row(frame, modality)
+                rows.append({"genus": genus, "n_strains": int(n), "modality": modality,
+                             "relation": relation, **d})
+                estimates[relation] = d
+                summary[f"{modality}_{relation}_median"] = d["q50"]
+            summary[f"{modality}_median_ratio"] = estimates["within"]["q50"] / estimates["between"]["q50"]
+            summary[f"{modality}_prob_within_smaller"] = probability_within_smaller(within, between, modality)
+        summaries.append(summary)
+        for relation, frame in (("within", within), ("between", between)):
+            members = frame[["strain_a", "strain_b", "weight"]].copy()
+            members.insert(0, "relation", relation)
+            members.insert(0, "focal_genus", genus)
+            memberships.append(members)
+    return pd.DataFrame(rows), pd.DataFrame(summaries), pd.concat(memberships, ignore_index=True)
