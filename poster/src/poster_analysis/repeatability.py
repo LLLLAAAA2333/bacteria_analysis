@@ -65,7 +65,7 @@ def plot_repeatability(same, different, bins=None):
     """Poster panel: two separately normalized empirical distributions, full tails."""
     bins = np.arange(-1., 1.0001, .05) if bins is None else np.asarray(bins)
     fig, ax = plt.subplots(figsize=(7.4, 4.2), layout="constrained")
-    for values, key, label in [(different, "different", "Different stimuli"), (same, "same", "Same stimulus")]:
+    for values, key, label in [(different, "different", "Different strains"), (same, "same", "Same strain")]:
         summary = histogram_summary(values, bins)
         ax.stairs(summary["density"], bins, fill=True, alpha=.28, color=COLORS[key])
         ax.stairs(summary["density"], bins, lw=1.4, color=COLORS[key],
