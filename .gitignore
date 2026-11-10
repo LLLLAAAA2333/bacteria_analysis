@@ -63,3 +63,38 @@ __pycache__/
 # Sync only the shared project state; Markdown memory remains versioned.
 /state/*
 !/state/project-status.json
+
+# Local rendering workspaces and poster exports.
+/.chart-data-*/
+/.playwright-cli/
+/poster/.*-build/
+/poster/.figure-layout-*/
+/poster/.svg_trace_env/
+/poster/.svg_trace_build/
+/poster/.template_build/
+/poster/resources/
+/poster/templates/
+/poster/previews/
+/poster/*_offline.html
+/poster/figure4_pls_explained.html
+/docs/handoffs/*.html
+
+# New exploration folders keep code/protocols in Git and results in transfer archives.
+/analysis/explorations/**/*.csv
+/analysis/explorations/**/*.json
+/analysis/explorations/**/*.html
+/analysis/explorations/**/*.log
+/analysis/explorations/**/*.stderr
+/analysis/explorations/**/*.exit
+/analysis/explorations/**/folds/
+/analysis/explorations/**/bacteria_trial_linux/
+/analysis/explorations/**/linux_manual_review.txt
+/docs/handoffs/**/*.json
+/docs/handoffs/**/*.csv
+*.joblib
+*.csv.gz
+*.tar.gz
+*.zip
+*.pptx
+*.key
+*.eps

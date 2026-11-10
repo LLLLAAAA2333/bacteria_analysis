@@ -41,3 +41,14 @@ This repository supports investigator-led scientific analysis. Work here is prim
 - Remove visual elements and repeated labels that do not help readers understand the result. If the message remains scattered across too many panels, simplify the figure's scope or structure before adding annotations.
 - Use a consistent visual language across related figures, including colors, symbols, typography, and terminology. Use comparable scales where direct comparisons require them.
 - Minimize text without hiding uncertainty, missing data, coverage limits, or differences in scale. The figure and its concise caption must preserve the boundaries of the evidence.
+
+## 7. Reports and Summaries
+
+- Render every report or summary deliverable with the installed Kami skill and an appropriate Kami template. This is the default for newly created and revised reports and summaries.
+- Make each report self-contained: include the explanations, figures, captions, and result tables needed to read it in the same document.
+- Do not include navigation or clickable destinations inside the report: no linked table of contents, in-page anchor jumps, cross-document links, external hyperlinks, linked figures, or buttons that navigate elsewhere. Present source attributions and file identifiers as plain text.
+- Use continuous reading order. For HTML, keep required content visible in the document; for PDF, retain normal page order without clickable links or document-outline navigation.
+- Follow Kami's rendering and visual verification checks. Before delivery, verify that the HTML and PDF contain no link actions or navigation targets. Deliverable access links may appear in the accompanying chat message, outside the report itself.
+- Make modeling reports understandable to readers without modeling experience. Start with what is being predicted, what one test observation means, and examples of actual correct and incorrect predictions; explain necessary terms when they first appear.
+- Lead with direct, task-appropriate evidence. For classification, use readable confusion matrices, per-source prediction outcomes, and actual prediction examples. For regression, use observed-versus-predicted values in the original units and interpretable residual patterns when available. Aggregate scores and model rankings support these views rather than replacing them.
+- Give each main figure a short reading guide in the accompanying prose: what rows/axes/colors mean and what result the reader should notice. Split or summarize dense views with an explicit selection rule; retain omitted-error totals and make sample counts and denominators clear. Do not present a giant illegible matrix as a beginner-facing explanation.

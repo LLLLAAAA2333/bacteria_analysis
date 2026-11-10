@@ -1,0 +1,2 @@
+# Installed in a venv that inherits the unchanged repository scientific stack.
+xgboost==3.2.0
