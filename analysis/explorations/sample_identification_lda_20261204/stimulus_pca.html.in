@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stimulus PCA</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1b3033;
+      --muted: #50676b;
+      --line: #dbe5e3;
+      --field: #8ba19e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: #fff; font: 14px system-ui, sans-serif; }
+    main { width: min(1160px, calc(100% - 36px)); margin: 24px auto 10px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 24px; }
+    h1 { margin: 0; font-size: clamp(23px, 3.4vw, 30px); font-weight: 650; letter-spacing: -.025em; }
+    p, figure { margin: 0; }
+    #cohort, #selection-guide { color: var(--muted); }
+    .controls {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px;
+      margin-top: 12px;
+    }
+    form, #selection { display: flex; align-items: center; gap: 8px; }
+    label { font-weight: 550; }
+    input, button {
+      border: 1px solid var(--field); border-radius: 5px; min-height: 36px;
+      font: inherit; color: inherit;
+    }
+    input { width: 112px; padding: 0 9px; background: #fff; }
+    button { cursor: pointer; background: #fff; padding: 0 11px; }
+    button:hover { background: #f0f5f4; }
+    :focus-visible { outline: 2px solid #176e66; outline-offset: 2px; }
+    button[hidden] { display: none; }
+    #add { background: #204947; border-color: #204947; color: #fff; font-weight: 600; }
+    #add:hover { background: #183a38; }
+    #selection { min-height: 36px; }
+    .chip { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .symbol { width: 8px; height: 8px; flex: 0 0 8px; background: var(--series); }
+    .circle { border-radius: 50%; }
+    .diamond { transform: rotate(45deg); }
+    .close { color: var(--muted); font-size: 15px; }
+    #feedback { min-height: 19px; color: #874022; font-size: 12px; line-height: 19px; }
+    figure { border-top: 1px solid var(--line); }
+    figcaption { display: flex; justify-content: flex-end; padding: 10px 0 0; }
+    .scale { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); font-size: 12px; }
+    .scale-title { line-height: 14px; white-space: nowrap; }
+    .scale-body { width: clamp(174px, 24vw, 206px); }
+    #gradient { height: 8px; margin: 3px 0 2px; border-radius: 2px; }
+    .scale-ticks { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    #plot { width: 100%; height: clamp(245px, min(calc(64vw + 26px), calc(100svh - 178px)), 760px); }
+    @media (max-width: 660px) {
+      main { width: calc(100% - 24px); margin-top: 16px; }
+      #selection { flex-basis: 100%; }
+      figcaption { justify-content: flex-start; }
+    }
+    @media (pointer: coarse) {
+      input, button, #selection { min-height: 44px; }
+      input { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Stimulus PCA</h1>
+      <p id="cohort"></p>
+    </header>
+    <div class="controls">
+      <form id="search-form">
+        <label for="strain-id">Find strain</label>
+        <input id="strain-id" type="search" placeholder="Axxx" list="strain-list" autocomplete="off"
+               spellcheck="false" aria-describedby="feedback">
+        <datalist id="strain-list"></datalist>
+        <button id="add" type="submit">Add</button>
+      </form>
+      <div id="selection" role="group" aria-label="Selected strains">
+        <span id="selection-guide">Select up to two strains</span>
+        <button type="button" class="chip" hidden>
+          <span class="symbol circle" aria-hidden="true"></span><span class="chip-name"></span>
+          <span class="close" aria-hidden="true">×</span>
+        </button>
+        <button type="button" class="chip" hidden>
+          <span class="symbol diamond" aria-hidden="true"></span><span class="chip-name"></span>
+          <span class="close" aria-hidden="true">×</span>
+        </button>
+      </div>
+    </div>
+    <p id="feedback" role="status"></p>
+    <figure aria-label="Strain centers and selected individual stimuli in PCA space">
+      <figcaption>
+        <div class="scale">
+          <span class="scale-title">10-fold hit rate</span>
+          <div class="scale-body">
+            <div id="gradient" aria-hidden="true"></div>
+            <div class="scale-ticks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+          </div>
+        </div>
+      </figcaption>
+      <div id="plot"></div>
+    </figure>
+  </main>
+  <script id="pca-data" type="application/json">__PCA_DATA__</script>
+  <script>__PLOTLY_JS__</script>
+  <script>
+    const byId = id => document.getElementById(id);
+    const data = JSON.parse(byId("pca-data").textContent);
+    const strains = new Map(data.strains.map(strain => [strain.id, strain]));
+    const stimulusCount = data.strains.reduce((sum, strain) => sum + strain.stimuli.length, 0);
+    const countFormat = new Intl.NumberFormat("en");
+    byId("cohort").textContent = strains.size + " strains · " + countFormat.format(stimulusCount) + " stimuli";
+    for (const id of strains.keys()) {
+      const option = document.createElement("option");
+      option.value = id;
+      byId("strain-list").append(option);
+    }
+
+    const hitColors = ["#e1ede8", "#b5d3ca", "#77ada6", "#388881", "#0d665e", "#043c38"];
+    byId("gradient").style.background = "linear-gradient(90deg, " + hitColors.join(", ") + ")";
+    const hitRate = strain => strain.hits / strain.stimuli.length;
+    const centerTrace = {
+      type: "scatter", mode: "markers", name: "Strain centers",
+      x: data.strains.map(strain => strain.center[0]),
+      y: data.strains.map(strain => strain.center[1]),
+      customdata: data.strains.map(strain => [strain.id, hitRate(strain), strain.hits, strain.stimuli.length]),
+      marker: {
+        size: 8, color: data.strains.map(hitRate), cmin: 0, cmax: 1, showscale: false,
+        colorscale: hitColors.map((color, i) => [i / (hitColors.length - 1), color]),
+        line: {color: "#839995", width: 0.65},
+      },
+      hovertemplate: "<b>%{customdata[0]}</b><br>Hit rate %{customdata[1]:.1%}<br>" +
+        "%{customdata[2]}/%{customdata[3]} correct<extra></extra>",
+    };
+    const styles = [{color: "#ba4822", symbol: "circle"}, {color: "#6449b5", symbol: "diamond"}];
+    const trialTraces = styles.map(style => ({
+      type: "scatter", mode: "markers", x: [], y: [], customdata: [],
+      marker: {...style, size: 7, opacity: 0.8, line: {color: "#fff", width: 0.6}},
+      hovertemplate: "True ID <b>%{customdata[0]}</b><br>Predicted ID <b>%{customdata[1]}</b><extra></extra>",
+    }));
+    const ringTraces = styles.map(style => ({
+      type: "scatter", mode: "markers", x: [], y: [], hoverinfo: "skip",
+      marker: {color: style.color, symbol: style.symbol + "-open", size: 16, line: {width: 2}},
+    }));
+    const axis = index => ({
+      title: {text: "PC" + (index + 1) + " (" + data.variancePercent[index].toFixed(2) + "%)",
+              font: {size: 14}, standoff: 11},
+      range: data.ranges[index], fixedrange: true, constrain: "domain", automargin: true,
+      showline: true, linecolor: "#91a8a4", ticks: "outside", ticklen: 4, tickcolor: "#91a8a4",
+      gridcolor: "#e5eeec", zeroline: true, zerolinecolor: "#baccc8", zerolinewidth: 1,
+    });
+    const plot = byId("plot");
+    const selected = [null, null];
+    const chips = Array.from(document.querySelectorAll(".chip"));
+    const guide = byId("selection-guide");
+    const feedback = byId("feedback");
+    const field = byId("strain-id");
+    const add = byId("add");
+    add.disabled = true;
+    let ready = false;
+
+    function renderSelection() {
+      guide.hidden = selected.some(Boolean);
+      const trialLayers = [];
+      const ringLayers = [];
+      selected.forEach((strain, i) => {
+        const chip = chips[i];
+        chip.hidden = !strain;
+        if (strain) {
+          chip.querySelector(".chip-name").textContent = strain.id + " · n=" + strain.stimuli.length;
+          chip.setAttribute("aria-label", "Remove " + strain.id);
+        }
+        const points = strain ? strain.stimuli : [];
+        trialLayers.push({
+          x: points.map(point => point[0]),
+          y: points.map(point => point[1]),
+          customdata: points.map(point => [strain.id, point[2]]),
+        });
+        ringLayers.push({
+          x: strain ? [strain.center[0]] : [],
+          y: strain ? [strain.center[1]] : [],
+          customdata: [],
+        });
+      });
+      const layers = [...trialLayers, ...ringLayers];
+      Plotly.restyle(plot, {
+        x: layers.map(layer => layer.x),
+        y: layers.map(layer => layer.y),
+        customdata: layers.map(layer => layer.customdata),
+      }, [1, 2, 3, 4]).catch(() => { feedback.textContent = "Plot update failed"; });
+    }
+
+    function addStrain(strain) {
+      feedback.textContent = "";
+      if (selected.includes(strain)) return true;
+      const slot = selected.indexOf(null);
+      if (slot < 0) {
+        feedback.textContent = "Remove a strain to add another";
+        return false;
+      }
+      selected[slot] = strain;
+      renderSelection();
+      return true;
+    }
+
+    function removeStrain(slot) {
+      selected[slot] = null;
+      feedback.textContent = "";
+      renderSelection();
+    }
+
+    chips.forEach((chip, i) => {
+      chip.style.setProperty("--series", styles[i].color);
+      chip.addEventListener("click", () => {
+        removeStrain(i);
+        field.focus();
+      });
+    });
+    field.addEventListener("input", () => { feedback.textContent = ""; });
+    byId("search-form").addEventListener("submit", event => {
+      event.preventDefault();
+      if (!ready) return;
+      const match = field.value.trim().match(/^A?([0-9]{1,3})$/i);
+      const strain = match ? strains.get("A" + match[1].padStart(3, "0")) : undefined;
+      if (!strain) {
+        feedback.textContent = "Unknown strain ID";
+        return;
+      }
+      if (addStrain(strain)) field.value = "";
+    });
+
+    Plotly.newPlot(plot, [centerTrace, ...trialTraces, ...ringTraces], {
+      showlegend: false, dragmode: false, hovermode: "closest", hoverdistance: 9,
+      margin: {l: 58, r: 16, t: 12, b: 52},
+      xaxis: axis(0), yaxis: {...axis(1), scaleanchor: "x", scaleratio: 1},
+      font: {family: "system-ui, sans-serif", size: 12, color: "#1b3033"},
+      paper_bgcolor: "#fff", plot_bgcolor: "#fff",
+      hoverlabel: {bgcolor: "#193734", bordercolor: "#193734", font: {color: "#fff", size: 13}},
+    }, {
+      responsive: true, displayModeBar: false, scrollZoom: false, doubleClick: false,
+    }).then(() => {
+      plot.on("plotly_click", event => {
+        const point = event.points.find(candidate => candidate.curveNumber === 0);
+        if (!point) return;
+        const strain = strains.get(point.customdata[0]);
+        const slot = selected.indexOf(strain);
+        if (slot >= 0) removeStrain(slot);
+        else addStrain(strain);
+      });
+      ready = true;
+      add.disabled = false;
+    }).catch(() => { feedback.textContent = "Plot unavailable"; });
+  </script>
+</body>
+</html>

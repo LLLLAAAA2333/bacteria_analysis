@@ -5,7 +5,12 @@
 
 # Raw data, generated results and historical notebook snapshots stay local.
 /data/
-/output/
+/output/*
+# The December poster scripts resolve their inputs and outputs from this directory.
+!/output/poster_figures_145strains_20261204/
+/output/poster_figures_145strains_20261204/*
+!/output/poster_figures_145strains_20261204/rerun.py
+!/output/poster_figures_145strains_20261204/plot_figures.py
 /tmp/
 /results/
 /backup/
@@ -78,6 +83,11 @@ __pycache__/
 /poster/*_offline.html
 /poster/figure4_pls_explained.html
 /docs/handoffs/*.html
+
+# Local discussion records and a report builder containing the full results text.
+/docs/handoffs/CONSULT_chemical_neural_figures_145strains_20261203_pro.txt
+/docs/handoffs/HANDOFF_chemical_neural_figures_145strains_20261202.md
+/analysis/explorations/chemical_species_results_20261202/build_review.py
 
 # New exploration folders keep code/protocols in Git and results in transfer archives.
 /analysis/explorations/**/*.csv
